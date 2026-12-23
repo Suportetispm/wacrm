@@ -1,0 +1,55 @@
+﻿name: Hostinger Build Diagnostic
+
+on:
+  push:
+    branches:
+      - diagnostic/hostinger-build-20261223
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://ci.example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-dummy-anon-key
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: 'ci-dummy-meta-secret'
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Match Hostinger npm
+        run: npm install -g npm@10.9.9
+
+      - name: Environment information
+        run: |
+          node --version
+          npm --version
+          git rev-parse HEAD
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Inspect configuration before build
+        run: |
+          ls -la next.config*
+          tail -n 5 next.config.ts
+          sha256sum next.config.ts
+          npm ls next next-intl typescript
+
+      - name: Build
+        run: npm run build
+
+      - name: Inspect configuration after build
+        if: always()
+        run: |
+          ls -la next.config*
+          sha256sum next.config.ts
+          git status --short
