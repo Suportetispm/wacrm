@@ -3,13 +3,13 @@
 //
 // Kept out of the route files so `GET/POST /api/v1/contacts` and
 // `GET/PATCH /api/v1/contacts/{id}` share one serializer, one
-// find-or-create (built on the same `findExistingContact` dedupe the
+// find-or-create (built on the same phone identity rule the
 // webhook and send path use), and one tag-sync routine.
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import { findOrCreateContactByPhone } from '@/lib/contacts/dedupe';
 import { resolveImportTagIds } from '@/lib/contacts/resolve-import-tags';
 import { addContactTagAndDispatch } from '@/lib/contacts/tag-events';
 import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
@@ -107,10 +107,9 @@ export interface ContactInput {
 }
 
 /**
- * Find (by fuzzy phone match) or create a contact in `accountId`.
- * Returns the contact id and whether it was created. Reuses the shared
- * `findExistingContact` dedupe + unique-violation race backstop so an
- * API-created contact is indistinguishable from a webhook-created one.
+ * Find or create a contact in `accountId` by phone, with the shared
+ * identity rule (src/lib/contacts/dedupe.ts). Pass `phone` as the caller
+ * sent it: a leading "+" says the country code is explicit.
  */
 export async function findOrCreateContact(
   db: SupabaseClient,
@@ -126,34 +125,24 @@ export async function findOrCreateContact(
     );
   }
 
-  const existing = await findExistingContact(db, accountId, sanitized);
-  if (existing) return { id: existing.id, created: false };
-
-  const { data: created, error } = await db
-    .from('contacts')
-    .insert({
-      account_id: accountId,
-      user_id: auditUserId,
-      phone: sanitized,
+  const result = await findOrCreateContactByPhone(
+    db,
+    {
+      accountId,
+      userId: auditUserId,
+      phone: input.phone,
       name: input.name ?? sanitized,
       email: input.email ?? null,
       company: input.company ?? null,
-    })
-    .select('id')
-    .single();
-
-  if (error || !created) {
-    // Lost a race against a concurrent create — the unique index
-    // rejected the duplicate. Re-resolve to the winner.
-    if (isUniqueViolation(error)) {
-      const raced = await findExistingContact(db, accountId, sanitized);
-      if (raced) return { id: raced.id, created: false };
-    }
-    console.error('[api/v1/contacts] create error:', error);
+    },
+    { mayOmitCountryCode: true }
+  );
+  if (result.status === 'failed') {
+    console.error('[api/v1/contacts] create error:', result.error);
     throw new ContactError('Failed to create contact', 500);
   }
 
-  return { id: created.id, created: true };
+  return { id: result.contact.id, created: result.status === 'created' };
 }
 
 /**

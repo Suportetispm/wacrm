@@ -751,6 +751,7 @@
       "phoneMissingCountryCode": "Number not recognized. Check the area code or, for another country, start with + and the country code.",
       "phoneInvalidBr": "Invalid Brazilian number. Check the area code and number of digits.",
       "phoneInvalid": "Invalid phone number. Check the digits.",
+      "toastAmbiguous": "More than one contact has this number. Search by name and choose the right one.",
       "createAnyway": "Create anyway",
       "toastForbidden": "You don't have permission to save contacts. Contact your administrator.",
       "toastNetwork": "No response from the server. Check your connection and try again.",

@@ -107,13 +107,11 @@ export async function engineSendText(
   }
 
   const variants = phoneVariants(sanitized)
-  let workingPhone = sanitized
   let waMessageId = ''
   let lastError: unknown = null
   for (const v of variants) {
     try {
       waMessageId = await attempt(v)
-      workingPhone = v
       lastError = null
       break
     } catch (err) {
@@ -123,10 +121,6 @@ export async function engineSendText(
     }
   }
   if (lastError) throw lastError
-
-  if (workingPhone !== sanitized) {
-    await db.from('contacts').update({ phone: workingPhone }).eq('id', contact.id)
-  }
 
   const { error: msgErr } = await db.from('messages').insert({
     conversation_id: args.conversationId,
@@ -225,13 +219,11 @@ export async function engineSendMedia(
   }
 
   const variants = phoneVariants(sanitized)
-  let workingPhone = sanitized
   let waMessageId = ''
   let lastError: unknown = null
   for (const v of variants) {
     try {
       waMessageId = await attempt(v)
-      workingPhone = v
       lastError = null
       break
     } catch (err) {
@@ -241,10 +233,6 @@ export async function engineSendMedia(
     }
   }
   if (lastError) throw lastError
-
-  if (workingPhone !== sanitized) {
-    await db.from('contacts').update({ phone: workingPhone }).eq('id', contact.id)
-  }
 
   // content_type='image'|'video'|'document' — these are already in the
   // messages_content_type_check constraint (migration 001 + 010).
@@ -412,13 +400,11 @@ async function sendInteractiveViaMeta(
   // registered with/without a trunk 0 + Meta's sandbox quirks all
   // need this to reliably land a message.
   const variants = phoneVariants(sanitized)
-  let workingPhone = sanitized
   let waMessageId = ''
   let lastError: unknown = null
   for (const v of variants) {
     try {
       waMessageId = await attempt(v)
-      workingPhone = v
       lastError = null
       break
     } catch (err) {
@@ -428,10 +414,6 @@ async function sendInteractiveViaMeta(
     }
   }
   if (lastError) throw lastError
-
-  if (workingPhone !== sanitized) {
-    await db.from('contacts').update({ phone: workingPhone }).eq('id', contact.id)
-  }
 
   // Persist the bot's prompt to the messages table so it appears in
   // the inbox. content_type='interactive' is supported as of

@@ -183,6 +183,9 @@ export function NewConversationModal({
       });
       if (result.status === "created") {
         await openConversationForContact(result.id);
+      } else if (result.status === "duplicate" && result.duplicate?.ambiguous) {
+        setDupMatch(result.duplicate);
+        toast.error(tForm("toastAmbiguous"));
       } else if (result.status === "duplicate" && result.duplicate) {
         // O número (mesmo DDD) já tem contato: abre a conversa dele.
         await openConversationForContact(result.duplicate.contact.id);

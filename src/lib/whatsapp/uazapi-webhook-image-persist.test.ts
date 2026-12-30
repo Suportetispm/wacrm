@@ -61,7 +61,7 @@ function makeChainable(
   const chain = () => builder
   builder.select = chain
   builder.eq = chain
-  builder.like = chain
+  builder.in = chain
   builder.order = chain
   builder.limit = chain
   builder.insert = (payload: unknown) => {

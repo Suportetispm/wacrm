@@ -29,7 +29,7 @@
 
 import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
+import { findOrCreateContactByPhone, isUniqueViolation } from '@/lib/contacts/dedupe'
 import {
   downloadMessageMedia,
   UAZAPI_MEDIA_DOWNLOAD_MAX_DECODED_BYTES,
@@ -322,21 +322,14 @@ async function findOrCreateContact(
   phone: string,
   name: string,
 ): Promise<Row | null> {
-  const existing = await findExistingContact(db, accountId, phone)
-  if (existing) return existing
-
-  const { data: created, error } = await db
-    .from('contacts')
-    .insert({ account_id: accountId, user_id: configOwnerUserId, phone, name })
-    .select()
-    .single()
-
-  if (!error) return created
-
-  if (isUniqueViolation(error)) {
-    return await findExistingContact(db, accountId, phone)
-  }
-  console.error('[uazapi/webhook:audio-persist] contact insert failed:', classifyDatabaseError(error))
+  const result = await findOrCreateContactByPhone(db, {
+    accountId,
+    userId: configOwnerUserId,
+    phone,
+    name,
+  })
+  if (result.status !== 'failed') return result.contact
+  console.error('[uazapi/webhook:audio-persist] contact resolution failed:', classifyDatabaseError(result.error))
   return null
 }
 

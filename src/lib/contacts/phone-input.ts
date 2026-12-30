@@ -2,8 +2,8 @@
 // Validação e normalização do telefone DIGITADO em um cadastro
 // (formulário de Contato e "Nova conversa").
 //
-// Não substitui normalizePhone()/phonesMatch() (phone-utils), que
-// continuam atendendo webhooks, API e envio sem nenhuma mudança.
+// Também define quais grafias representam o mesmo número; a busca de
+// contatos por telefone (dedupe.ts) usa essas regras em todos os canais.
 //
 // Regras:
 //   - com "+" ou "00": o DDI informado é respeitado, nunca trocado;
@@ -117,21 +117,46 @@ export function parsePhoneInput(raw: string): PhoneInputResult {
   return { ok: false, error: national.length < 8 ? 'invalid' : 'missing_country_code' };
 }
 
+/** Celulares ganharam o nono dígito; fixo (2–5) nunca é equiparado. */
+function ninthDigitVariant(line: string): string | null {
+  if (/^9[6-9]\d{7}$/.test(line)) return line.slice(1);
+  if (/^[6-9]\d{7}$/.test(line)) return `9${line}`;
+  return null;
+}
+
 /**
  * Outras grafias, já gravadas, que representam o MESMO número: com ou
- * sem o nono dígito e com ou sem o 55 (cadastros antigos). O DDD sempre
- * participa — nunca compara só o final do número. Números de outros
- * países não têm grafia alternativa aqui.
+ * sem o nono dígito, com ou sem o 55 (cadastros antigos) e com o zero
+ * de discagem nacional. O DDD sempre participa — nunca compara só o
+ * final do número. Números de outros países não têm grafia alternativa.
  */
 export function equivalentPhoneKeys(digits: string): string[] {
   if (!digits.startsWith('55') || !isBrazilianNational(digits.slice(2))) return [];
   const ddd = digits.slice(2, 4);
   const line = digits.slice(4);
+  const variant = ninthDigitVariant(line);
 
-  const nationals = [ddd + line];
-  // Só celulares ganharam o nono dígito; fixo (2–5) nunca é equiparado.
-  if (/^9[6-9]\d{7}$/.test(line)) nationals.push(ddd + line.slice(1));
-  else if (/^[6-9]\d{7}$/.test(line)) nationals.push(`${ddd}9${line}`);
+  const nationals = [ddd + line, ...(variant ? [ddd + variant] : [])];
+  return nationals
+    .flatMap((n) => [`55${n}`, n, `550${n}`, `0${n}`])
+    .filter((key) => key !== digits);
+}
 
-  return nationals.flatMap((n) => [`55${n}`, n]).filter((key) => key !== digits);
+/**
+ * Interpreta `raw` como número brasileiro sem DDI, devolvendo-o com o
+ * 55, ou null. Só para texto informado por pessoas ou sistemas externos
+ * (CSV, API): o número entregue pelo WhatsApp sempre traz o DDI, e ali
+ * "51 9…" é Peru, não Porto Alegre.
+ */
+export function brazilianDigitsWithoutCountryCode(raw: string): string | null {
+  if (raw.trim().startsWith('+')) return null;
+  const national = raw.replace(/\D/g, '').replace(/^0(?!0)/, '');
+  return isBrazilianNational(national) ? `55${national}` : null;
+}
+
+/** Mesma chave para todas as grafias do mesmo número em um arquivo CSV. */
+export function phoneIdentityKey(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  const full = brazilianDigitsWithoutCountryCode(raw) ?? digits;
+  return [full, ...equivalentPhoneKeys(full)].sort()[0];
 }

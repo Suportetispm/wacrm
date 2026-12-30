@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
+import { isUniqueViolation } from '@/lib/contacts/dedupe';
+import { parsePhoneInput, PHONE_ERROR_MESSAGE_KEY } from '@/lib/contacts/phone-input';
 import { useAuth } from '@/hooks/use-auth';
 import { formatCurrency } from '@/lib/currency';
 import { toast } from 'sonner';
@@ -56,6 +58,7 @@ export function ContactDetailView({
   onUpdated,
 }: ContactDetailViewProps) {
   const t = useTranslations('Contacts.detailView');
+  const tForm = useTranslations('Contacts.form');
   const supabase = createClient();
   const { accountId, defaultCurrency } = useAuth();
 
@@ -203,12 +206,20 @@ export function ContactDetailView({
       return;
     }
 
+    // Telefone antigo só é validado e regravado se foi editado.
+    const phoneChanged = editPhone.trim() !== (contact?.phone ?? '').trim();
+    const parsed = parsePhoneInput(editPhone);
+    if (phoneChanged && !parsed.ok) {
+      toast.error(tForm(PHONE_ERROR_MESSAGE_KEY[parsed.error]));
+      return;
+    }
+
     setSavingDetails(true);
     const { error } = await supabase
       .from('contacts')
       .update({
         name: editName.trim() || null,
-        phone: editPhone.trim(),
+        ...(phoneChanged && parsed.ok ? { phone: parsed.e164 } : {}),
         email: editEmail.trim() || null,
         company: editCompany.trim() || null,
         updated_at: new Date().toISOString(),
@@ -216,7 +227,7 @@ export function ContactDetailView({
       .eq('id', contactId);
 
     if (error) {
-      toast.error(t('toastUpdateFailed'));
+      toast.error(isUniqueViolation(error) ? tForm('toastConflict') : t('toastUpdateFailed'));
     } else {
       toast.success(t('toastUpdated'));
       fetchContact();

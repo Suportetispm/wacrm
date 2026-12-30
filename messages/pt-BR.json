@@ -751,6 +751,7 @@
       "phoneMissingCountryCode": "Número não reconhecido. Confira o DDD ou, se for de outro país, comece com + e o código do país.",
       "phoneInvalidBr": "Número brasileiro inválido. Confira o DDD e a quantidade de dígitos.",
       "phoneInvalid": "Telefone inválido. Confira os dígitos informados.",
+      "toastAmbiguous": "Há mais de um contato com este número. Procure pelo nome e escolha o contato certo.",
       "createAnyway": "Criar mesmo assim",
       "toastForbidden": "Você não tem permissão para salvar contatos. Fale com o administrador.",
       "toastNetwork": "Sem resposta do servidor. Verifique sua conexão e tente novamente.",

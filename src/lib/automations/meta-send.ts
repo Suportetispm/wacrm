@@ -182,13 +182,11 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   // numbers registered with/without a trunk 0 both require this to
   // reliably land a message.
   const variants = phoneVariants(sanitized)
-  let workingPhone = sanitized
   let waMessageId = ''
   let lastError: unknown = null
   for (const v of variants) {
     try {
       waMessageId = await attempt(v)
-      workingPhone = v
       lastError = null
       break
     } catch (err) {
@@ -198,10 +196,6 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     }
   }
   if (lastError) throw lastError
-
-  if (workingPhone !== sanitized) {
-    await db.from('contacts').update({ phone: workingPhone }).eq('id', contact.id)
-  }
 
   // Persist the sent message so it appears in the inbox with a real
   // Meta message id. sender_type='bot' distinguishes automation sends

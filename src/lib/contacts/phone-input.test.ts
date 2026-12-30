@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { equivalentPhoneKeys, parsePhoneInput } from './phone-input'
+import {
+  brazilianDigitsWithoutCountryCode,
+  equivalentPhoneKeys,
+  parsePhoneInput,
+  phoneIdentityKey,
+} from './phone-input'
 
 const digits = (raw: string) => {
   const r = parsePhoneInput(raw)
@@ -74,20 +79,47 @@ describe('parsePhoneInput — recusados', () => {
 
 describe('equivalentPhoneKeys', () => {
   it('cobre nono dígito e cadastros antigos sem 55, sempre com o DDD', () => {
-    expect(equivalentPhoneKeys('5598990001111')).toEqual([
-      '98990001111',
-      '559890001111',
-      '9890001111',
-    ])
+    expect(equivalentPhoneKeys('5598990001111').sort()).toEqual(
+      [
+        '98990001111',
+        '559890001111',
+        '9890001111',
+        // zero de discagem nacional
+        '55098990001111',
+        '098990001111',
+        '5509890001111',
+        '09890001111',
+      ].sort(),
+    )
     expect(equivalentPhoneKeys('559890001111')).toContain('5598990001111')
   })
 
   it('não equipara fixo a celular nem inventa grafia para outros países', () => {
-    expect(equivalentPhoneKeys('551130001111')).toEqual(['1130001111'])
+    expect(equivalentPhoneKeys('551130001111')).toEqual([
+      '1130001111',
+      '5501130001111',
+      '01130001111',
+    ])
     expect(equivalentPhoneKeys('14155550123')).toEqual([])
   })
 
   it('nunca reduz a comparação aos últimos 8 dígitos', () => {
-    for (const key of equivalentPhoneKeys('5598990001111')) expect(key).toMatch(/^(55)?98/)
+    for (const key of equivalentPhoneKeys('5598990001111')) expect(key).toMatch(/^(55)?0?98/)
+  })
+})
+
+describe('número sem DDI informado por pessoas ou sistemas', () => {
+  it('completa o 55 só sem "+" e com DDD válido', () => {
+    expect(brazilianDigitsWithoutCountryCode('(98) 90000-1111')).toBe('5598900001111')
+    expect(brazilianDigitsWithoutCountryCode('098 90000-1111')).toBe('5598900001111')
+    expect(brazilianDigitsWithoutCountryCode('+34 912 345 678')).toBeNull()
+    expect(brazilianDigitsWithoutCountryCode('5598900001111')).toBeNull()
+  })
+
+  it('todas as grafias do mesmo número têm a mesma chave; DDD ou DDI diferente, não', () => {
+    const same = ['+55 98 99000-1111', '98990001111', '559890001111', '(098) 9000-1111']
+    expect(new Set(same.map(phoneIdentityKey)).size).toBe(1)
+    const different = ['5598990001111', '5511990001111', '+34990001111', '+34912345678', '5534912345678']
+    expect(new Set(different.map(phoneIdentityKey)).size).toBe(different.length)
   })
 })

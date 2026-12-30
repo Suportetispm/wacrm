@@ -37,7 +37,7 @@ interface TableResponse {
 function makeChainable(response: TableResponse, record: (op: 'insert' | 'update', payload: unknown) => void) {
   const builder: Record<string, unknown> = {}
   const chain = () => builder
-  for (const m of ['select', 'eq', 'like', 'order', 'limit', 'is']) builder[m] = chain
+  for (const m of ['select', 'eq', 'in', 'order', 'limit', 'is']) builder[m] = chain
   builder.insert = (payload: unknown) => {
     record('insert', payload)
     return builder

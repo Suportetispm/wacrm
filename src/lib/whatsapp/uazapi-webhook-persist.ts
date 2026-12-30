@@ -13,7 +13,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
+import { findOrCreateContactByPhone, isUniqueViolation } from '@/lib/contacts/dedupe'
 import type { ParsedInboundTextMessage } from './uazapi-webhook-parser'
 import { adoptInboundConnectionForExistingConversation } from './inbound-conversation-connection'
 
@@ -221,23 +221,14 @@ async function findOrCreateContact(
   phone: string,
   name: string,
 ): Promise<Row | null> {
-  const existing = await findExistingContact(db, accountId, phone)
-  if (existing) return existing
-
-  const { data: created, error } = await db
-    .from('contacts')
-    .insert({ account_id: accountId, user_id: configOwnerUserId, phone, name })
-    .select()
-    .single()
-
-  if (!error) return created
-
-  if (isUniqueViolation(error)) {
-    // Lost a race against a concurrent inbound delivery — re-resolve
-    // the winner instead of dropping the message (mirrors the Meta path).
-    return await findExistingContact(db, accountId, phone)
-  }
-  console.error('[uazapi/webhook:persist] contact insert failed:', classifyDatabaseError(error))
+  const result = await findOrCreateContactByPhone(db, {
+    accountId,
+    userId: configOwnerUserId,
+    phone,
+    name,
+  })
+  if (result.status !== 'failed') return result.contact
+  console.error('[uazapi/webhook:persist] contact resolution failed:', classifyDatabaseError(result.error))
   return null
 }
 

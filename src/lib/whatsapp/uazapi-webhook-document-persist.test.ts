@@ -35,7 +35,7 @@ interface TableResponse {
 // itself; `.single()`/`.maybeSingle()`/awaiting the builder directly
 // all resolve to the next queued response for that table. Good enough
 // to drive both `uazapi-webhook-document-persist.ts` and the real
-// `findExistingContact` helper it calls (from `@/lib/contacts/dedupe`)
+// `findOrCreateContactByPhone` helper it calls (from `@/lib/contacts/dedupe`)
 // without needing to fake full Postgres semantics.
 function makeChainable(
   response: TableResponse,
@@ -45,7 +45,7 @@ function makeChainable(
   const chain = () => builder
   builder.select = chain
   builder.eq = chain
-  builder.like = chain
+  builder.in = chain
   builder.order = chain
   builder.limit = chain
   builder.insert = (payload: unknown) => {
@@ -157,7 +157,7 @@ const CONFIRMED_UNROUTED = { queueId: null, assignedAgentId: null }
 function freshEntityQueues(rereadResponse: TableResponse = { data: { queue_id: null, assigned_agent_id: null }, error: null }) {
   return {
     contactsQueue: [
-      { data: [], error: null }, // findExistingContact: no match
+      { data: [], error: null }, // findOrCreateContactByPhone: no match
       { data: NEW_CONTACT_ROW, error: null }, // insert().select().single()
     ],
     conversationsQueue: [

@@ -8,13 +8,18 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { isUniqueViolation, type ExistingContact } from '@/lib/contacts/dedupe';
-import { equivalentPhoneKeys } from '@/lib/contacts/phone-input';
+import {
+  isUniqueViolation,
+  lookupContactByPhone,
+  type ExistingContact,
+} from '@/lib/contacts/dedupe';
 
 export interface PhoneDuplicate {
   contact: ExistingContact;
   /** true = mesmos dígitos; false = outra grafia do mesmo número. */
   exact: boolean;
+  /** Mais de um contato com outra grafia: não abrir nenhum sozinho. */
+  ambiguous?: boolean;
 }
 
 /**
@@ -26,17 +31,15 @@ export async function findPhoneDuplicate(
   accountId: string,
   digits: string,
 ): Promise<PhoneDuplicate | null> {
-  const { data, error } = await db
-    .from('contacts')
-    .select('id, name, phone, phone_normalized')
-    .eq('account_id', accountId)
-    .in('phone_normalized', [digits, ...equivalentPhoneKeys(digits)]);
-  if (error) throw error;
-
-  const rows = (data ?? []) as ExistingContact[];
-  const exact = rows.find((r) => r.phone_normalized === digits);
-  if (exact) return { contact: exact, exact: true };
-  return rows[0] ? { contact: rows[0], exact: false } : null;
+  const match = await lookupContactByPhone(db, accountId, digits);
+  switch (match.status) {
+    case 'none':
+      return null;
+    case 'ambiguous':
+      return { contact: match.contacts[0], exact: false, ambiguous: true };
+    default:
+      return { contact: match.contact, exact: match.status === 'exact' };
+  }
 }
 
 export type ContactWriteError = 'forbidden' | 'network' | 'failed';

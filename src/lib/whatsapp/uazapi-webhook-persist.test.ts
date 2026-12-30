@@ -64,7 +64,7 @@ function makeDb(state: DbState) {
     const b: Record<string, unknown> = {}
     b.select = vi.fn(() => b)
     b.eq = vi.fn(() => b)
-    b.like = vi.fn(() => b)
+    b.in = vi.fn(() => b)
     b.insert = vi.fn(() => b)
     b.single = vi.fn(() =>
       Promise.resolve(
@@ -73,7 +73,7 @@ function makeDb(state: DbState) {
           : { data: contactAfterInsert, error: null },
       ),
     )
-    // findExistingContact awaits the select/eq/like chain directly —
+    // lookupContactByPhone awaits the select/eq/in chain directly —
     // no terminal method call, so the builder itself must be thenable.
     b.then = (resolve: (v: unknown) => unknown) =>
       resolve({ data: state.existingContact ? [state.existingContact] : [], error: null })
@@ -245,14 +245,14 @@ describe('persistInboundTextMessage', () => {
         // flipping existingContact once the insert has been attempted.
       }),
     )
-    // The mock's findExistingContact always returns null on the first
+    // The mock's lookupContactByPhone always returns null on the first
     // pass (no existingContact configured) and the insert path hits a
-    // 23505 — persistInboundTextMessage should re-call findExistingContact,
+    // 23505 — persistInboundTextMessage should re-call lookupContactByPhone,
     // which still returns null here, so this exercises the "still not
     // found after a real race" contact_failed path deliberately, to
     // prove isUniqueViolation is actually being checked (23503 above
     // returns contact_failed immediately with no retry; 23505 must
-    // retry via findExistingContact before giving up).
+    // retry via lookupContactByPhone before giving up).
     const result = await persistInboundTextMessage({ db, ...ARGS_BASE })
     expect(result).toEqual({ outcome: 'error', code: 'contact_failed' })
     // Two select-chain calls on 'contacts': the initial lookup + the
