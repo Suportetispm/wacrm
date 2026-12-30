@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { resolveTrustedOrigin } from './site-url'
+import { buildAuthRedirectLocation, resolveTrustedOrigin } from './site-url'
 
 describe('resolveTrustedOrigin', () => {
   it('prefers NEXT_PUBLIC_SITE_URL when set', () => {
@@ -30,4 +30,26 @@ describe('resolveTrustedOrigin', () => {
       'localhost',
     )
   })
+})
+
+describe('buildAuthRedirectLocation', () => {
+  it('uses only the origin of the configured site URL', () => {
+    expect(buildAuthRedirectLocation('/login', ' https://app.example/base/?x=1 ')).toBe(
+      'https://app.example/login',
+    )
+  })
+
+  it('accepts plain http only for local development', () => {
+    expect(buildAuthRedirectLocation('/login', 'http://localhost:3000')).toBe(
+      'http://localhost:3000/login',
+    )
+    expect(buildAuthRedirectLocation('/login', 'http://app.example')).toBe('/login')
+  })
+
+  it.each(['//evil.example', '/\\evil.example', 'https://evil.example', 'login', ''])(
+    'refuses the non-internal path %j',
+    (path) => {
+      expect(() => buildAuthRedirectLocation(path, undefined)).toThrow()
+    },
+  )
 })

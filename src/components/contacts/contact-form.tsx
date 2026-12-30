@@ -1,17 +1,21 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { toast } from 'sonner';
 import type { Contact, Tag, ContactTag } from '@/types';
+import { isUniqueViolation } from '@/lib/contacts/dedupe';
 import {
-  findExistingContact,
-  isExactMatch,
-  isUniqueViolation,
-  type ExistingContact,
-} from '@/lib/contacts/dedupe';
+  classifyWriteError,
+  createContact,
+  createSubmitLock,
+  findPhoneDuplicate,
+  WRITE_ERROR_MESSAGE_KEY,
+  type PhoneDuplicate,
+} from '@/lib/contacts/create-contact';
+import { parsePhoneInput, PHONE_ERROR_MESSAGE_KEY } from '@/lib/contacts/phone-input';
 import {
   Dialog,
   DialogContent,
@@ -57,14 +61,22 @@ export function ContactForm({
   const [company, setCompany] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // Duplicate-phone detection for NEW contacts. `exact` (same digits)
-  // hard-blocks the save; a fuzzy trunk-variant match only warns. The
-  // DB unique index (migration 022) is the real backstop — this is the
-  // friendly heads-up before we get there.
-  const [dupMatch, setDupMatch] = useState<
-    { contact: ExistingContact; exact: boolean } | null
-  >(null);
-  const [checkingDup, setCheckingDup] = useState(false);
+  // Aviso de telefone já cadastrado. `exact` (mesmos dígitos) impede o
+  // cadastro; outra grafia do mesmo número pede confirmação. A
+  // verificação que vale é a feita ao salvar (createContact); a do blur
+  // só antecipa o aviso e nunca desabilita o botão — desabilitá-lo no
+  // meio do clique fazia o navegador descartar o primeiro clique.
+  const [dupMatch, setDupMatch] = useState<PhoneDuplicate | null>(null);
+  // Dígitos cujo aviso de grafia equivalente apareceu por um clique em
+  // salvar; só então o próximo clique vale como confirmação.
+  const [confirmDigits, setConfirmDigits] = useState<string | null>(null);
+  const dupCheckSeq = useRef(0);
+  const [runExclusive] = useState(createSubmitLock);
+
+  const parsedPhone = parsePhoneInput(phone);
+  const phoneUnchanged = isEdit && phone.trim() === (contact?.phone ?? '').trim();
+  const awaitingConfirm =
+    !!dupMatch && !dupMatch.exact && parsedPhone.ok && confirmDigits === parsedPhone.digits;
 
   const [tags, setTags] = useState<Tag[]>([]);
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
@@ -78,6 +90,8 @@ export function ContactForm({
       setCompany(contact?.company ?? '');
       setSelectedTagIds(contactTags.map((ct) => ct.tag_id));
       setDupMatch(null);
+      setConfirmDigits(null);
+      dupCheckSeq.current++;
       fetchTags();
     }
   }, [open, contact]);
@@ -85,22 +99,15 @@ export function ContactForm({
   // Look up an existing contact with this number (new contacts only).
   // Runs on blur so we don't query on every keystroke.
   async function checkDuplicate() {
-    if (isEdit || !accountId) return;
-    const value = phone.trim();
-    if (!value) {
-      setDupMatch(null);
-      return;
-    }
-    setCheckingDup(true);
+    if (isEdit || saving || !accountId || !parsedPhone.ok) return;
+    const seq = ++dupCheckSeq.current;
     try {
-      const existing = await findExistingContact(supabase, accountId, value);
-      setDupMatch(
-        existing
-          ? { contact: existing, exact: isExactMatch(existing, value) }
-          : null,
-      );
-    } finally {
-      setCheckingDup(false);
+      const match = await findPhoneDuplicate(supabase, accountId, parsedPhone.digits);
+      // Resposta atrasada de um número que já mudou não vale mais.
+      if (seq === dupCheckSeq.current) setDupMatch(match);
+    } catch {
+      // Só um aviso antecipado: a verificação é refeita ao salvar, e lá
+      // a falha é mostrada.
     }
   }
 
@@ -124,28 +131,34 @@ export function ContactForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    await runExclusive(save);
+  }
 
-    if (!phone.trim()) {
-      toast.error(t('phoneRequired'));
-      return;
-    }
-
-    // Hard-block an exact duplicate on create (the DB unique index is
-    // the real backstop; this avoids a round-trip + a raw error toast).
-    if (!isEdit && dupMatch?.exact) {
-      toast.error(t('toastConflict'));
+  async function save() {
+    // Editar outro campo não pode exigir nem provocar a reescrita de um
+    // telefone antigo fora do padrão.
+    if (!phoneUnchanged && !parsedPhone.ok) {
+      toast.error(t(PHONE_ERROR_MESSAGE_KEY[parsedPhone.error]));
       return;
     }
 
     setSaving(true);
+    // Descarta a verificação do blur ainda em andamento.
+    dupCheckSeq.current++;
 
     try {
       const {
         data: { session },
       } = await supabase.auth.getSession();
       const user = session?.user;
-      if (!user) throw new Error('Not authenticated');
-      if (!accountId) throw new Error('Your profile is not linked to an account.');
+      if (!user) {
+        toast.error(t('toastSessionExpired'));
+        return;
+      }
+      if (!accountId) {
+        toast.error(t('toastNoAccount'));
+        return;
+      }
 
       let contactId = contact?.id;
 
@@ -154,28 +167,39 @@ export function ContactForm({
           .from('contacts')
           .update({
             name: name.trim() || null,
-            phone: phone.trim(),
+            ...(!phoneUnchanged && parsedPhone.ok ? { phone: parsedPhone.e164 } : {}),
             email: email.trim() || null,
             company: company.trim() || null,
             updated_at: new Date().toISOString(),
           })
           .eq('id', contactId);
         if (error) throw error;
-      } else {
-        const { data, error } = await supabase
-          .from('contacts')
-          .insert({
-            user_id: user.id,
-            account_id: accountId,
-            name: name.trim() || null,
-            phone: phone.trim(),
-            email: email.trim() || null,
-            company: company.trim() || null,
-          })
-          .select('id')
-          .single();
-        if (error) throw error;
-        contactId = data.id;
+      } else if (parsedPhone.ok) {
+        const result = await createContact(supabase, {
+          accountId,
+          userId: user.id,
+          phone: parsedPhone,
+          name,
+          email,
+          company,
+          allowEquivalent: awaitingConfirm,
+        });
+        if (result.status === 'duplicate') {
+          setDupMatch(result.duplicate);
+          const equivalent = !!result.duplicate && !result.duplicate.exact;
+          setConfirmDigits(equivalent ? parsedPhone.digits : null);
+          toast.error(t(equivalent ? 'dupSimilar' : 'toastConflict'));
+          return;
+        }
+        if (result.status === 'check_failed') {
+          toast.error(t('toastCheckFailed'));
+          return;
+        }
+        if (result.status === 'write_failed') {
+          toast.error(t(WRITE_ERROR_MESSAGE_KEY[result.reason]));
+          return;
+        }
+        contactId = result.id;
       }
 
       // Sync tags
@@ -185,11 +209,22 @@ export function ContactForm({
         const toRemove = [...existingTagIds].filter((id) => !desiredTagIds.has(id));
         const toAdd = [...desiredTagIds].filter((id) => !existingTagIds.has(id));
 
-        for (const tagId of toRemove) {
-          await deleteContactTag(contactId, tagId);
-        }
-        for (const tagId of toAdd) {
-          await addContactTag(contactId, tagId);
+        try {
+          for (const tagId of toRemove) {
+            await deleteContactTag(contactId, tagId);
+          }
+          for (const tagId of toAdd) {
+            await addContactTag(contactId, tagId);
+          }
+        } catch (err) {
+          if (isEdit) throw err;
+          // O contato já existe: manter o formulário aberto levaria a
+          // uma segunda tentativa e a um falso "já cadastrado".
+          console.error('[contacts] tag sync failed after create:', err);
+          toast.warning(t('toastTagsFailed'));
+          onOpenChange(false);
+          onSaved();
+          return;
         }
       }
 
@@ -197,24 +232,14 @@ export function ContactForm({
       onOpenChange(false);
       onSaved();
     } catch (err: unknown) {
-      // The unique index (migration 022) rejects a duplicate phone that
-      // slipped past the on-blur check (race, or a format that
-      // normalizes equal). Surface it as the friendly duplicate notice
-      // and, for new contacts, point the user at the existing record.
+      // Na edição, o índice único (022) recusa um telefone que já é de
+      // outro contato. (No cadastro, createContact já trata esse caso.)
       if (isUniqueViolation(err)) {
         toast.error(t('toastConflict'));
-        if (!isEdit && accountId) {
-          const existing = await findExistingContact(
-            supabase,
-            accountId,
-            phone.trim(),
-          );
-          if (existing) setDupMatch({ contact: existing, exact: true });
-        }
         return;
       }
-      const message = err instanceof Error ? err.message : t('toastError');
-      toast.error(message);
+      console.error('[contacts] save failed:', err);
+      toast.error(t(WRITE_ERROR_MESSAGE_KEY[classifyWriteError(err)]));
     } finally {
       setSaving(false);
     }
@@ -257,6 +282,8 @@ export function ContactForm({
               value={phone}
               onChange={(e) => {
                 setPhone(e.target.value);
+                dupCheckSeq.current++;
+                setConfirmDigits(null);
                 if (dupMatch) setDupMatch(null);
               }}
               onBlur={checkDuplicate}
@@ -291,7 +318,9 @@ export function ContactForm({
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">
-                {t('phoneHint')}
+                {parsedPhone.ok && !phoneUnchanged
+                  ? t('phonePreview', { phone: parsedPhone.display })
+                  : t('phoneHint')}
               </p>
             )}
           </div>
@@ -373,11 +402,11 @@ export function ContactForm({
             </Button>
             <Button
               type="submit"
-              disabled={saving || checkingDup || (!isEdit && !!dupMatch?.exact)}
+              disabled={saving}
               className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {saving && <Loader2 className="size-4 animate-spin" />}
-              {isEdit ? t('update') : t('create')}
+              {isEdit ? t('update') : awaitingConfirm ? t('createAnyway') : t('create')}
             </Button>
           </DialogFooter>
         </form>
