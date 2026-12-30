@@ -161,7 +161,7 @@ export async function createBroadcast(
       continue;
     }
     const { id } = await findOrCreateContact(db, accountId, auditUserId, {
-      phone: sanitized,
+      phone: r.to,
     });
     resolved.push({
       contactId: id,
@@ -173,7 +173,7 @@ export async function createBroadcast(
   }
 
   // Collapse recipients that resolved to the SAME contact (the caller
-  // listed a phone twice, or two numbers fuzzy-matched to one contact).
+  // listed a phone twice, or two spellings of one number).
   // Keep the first occurrence so the contact is messaged once and its
   // params aren't silently overwritten by a later duplicate — and so
   // the row↔params pairing below (keyed by contact_id) is unambiguous.

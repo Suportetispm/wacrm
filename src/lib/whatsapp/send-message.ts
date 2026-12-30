@@ -437,10 +437,10 @@ export async function sendMessageToConversation(
   };
 
   // Send via Meta — retry across phone-number variants if Meta rejects
-  // with "recipient not in allowed list"; persist a working variant
-  // back to the contact so the next send goes straight through.
+  // with "recipient not in allowed list". A variante aceita vale só para
+  // este envio: regravá-la no contato mudaria a identidade dele, e a
+  // resposta do cliente deixaria de encontrá-lo.
   let waMessageId = '';
-  let workingPhone = sanitizedPhone;
   try {
     const variants = phoneVariants(sanitizedPhone);
     let lastError: unknown = null;
@@ -448,7 +448,6 @@ export async function sendMessageToConversation(
     for (const variant of variants) {
       try {
         waMessageId = await attempt(variant);
-        workingPhone = variant;
         lastError = null;
         break;
       } catch (err) {
@@ -472,16 +471,6 @@ export async function sendMessageToConversation(
     }
     console.error('[send-message] Meta send failed for all variants:', message);
     throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
-  }
-
-  if (workingPhone !== sanitizedPhone) {
-    console.log(
-      `[send-message] Auto-corrected contact phone: ${sanitizedPhone} → ${workingPhone}`
-    );
-    await db
-      .from('contacts')
-      .update({ phone: workingPhone })
-      .eq('id', contact.id);
   }
 
   // Persist the sent message. Field names MUST match the messages

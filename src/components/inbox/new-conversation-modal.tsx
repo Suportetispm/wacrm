@@ -18,13 +18,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { normalizePhone, isValidE164 } from "@/lib/whatsapp/phone-utils";
 import {
-  findExistingContact,
-  isExactMatch,
-  isUniqueViolation,
-  type ExistingContact,
-} from "@/lib/contacts/dedupe";
+  createContact,
+  createSubmitLock,
+  WRITE_ERROR_MESSAGE_KEY,
+  findPhoneDuplicate,
+  type PhoneDuplicate,
+} from "@/lib/contacts/create-contact";
+import { parsePhoneInput, PHONE_ERROR_MESSAGE_KEY } from "@/lib/contacts/phone-input";
 import {
   CONVERSATION_SELECT,
   normalizeConversation,
@@ -46,6 +47,7 @@ export function NewConversationModal({
   onCreated,
 }: NewConversationModalProps) {
   const t = useTranslations("Inbox.newConversation");
+  const tForm = useTranslations("Contacts.form");
   const supabase = createClient();
   const { accountId, user } = useAuth();
 
@@ -61,9 +63,9 @@ export function NewConversationModal({
   // New-contact form
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [dupMatch, setDupMatch] = useState<
-    { contact: ExistingContact; exact: boolean } | null
-  >(null);
+  const [dupMatch, setDupMatch] = useState<PhoneDuplicate | null>(null);
+  const [runExclusive] = useState(createSubmitLock);
+  const parsedPhone = parsePhoneInput(phone);
 
   // Reset on open/close so a stale search/selection doesn't leak into
   // the next time the agent opens this modal.
@@ -113,17 +115,14 @@ export function NewConversationModal({
 
   const checkNewContactDuplicate = useCallback(async () => {
     if (!accountId) return;
-    const digits = normalizePhone(phone);
-    if (!digits) {
+    const parsed = parsePhoneInput(phone);
+    if (!parsed.ok) {
       setDupMatch(null);
       return;
     }
-    const canonicalPhone = `+${digits}`;
-    const existing = await findExistingContact(supabase, accountId, canonicalPhone);
+    // Aviso antecipado; a verificação que vale é refeita ao salvar.
     setDupMatch(
-      existing
-        ? { contact: existing, exact: isExactMatch(existing, canonicalPhone) }
-        : null,
+      await findPhoneDuplicate(supabase, accountId, parsed.digits).catch(() => null),
     );
   }, [accountId, phone, supabase]);
 
@@ -165,67 +164,47 @@ export function NewConversationModal({
     }
   }, [selectedContact, submitting, openConversationForContact]);
 
-  const handleSubmitNew = useCallback(async () => {
-    if (submitting || !accountId || !user) return;
+  const saveNew = async () => {
+    if (!accountId || !user) return;
 
-    // Accepts spaces, parens, dashes, "+" as typed — normalize to
-    // digits-only, validate 7–15 digits starting with 1–9, then store
-    // the canonical "+<digits>" form. Never the raw formatted input.
-    const digits = normalizePhone(phone);
-    if (!digits) {
-      toast.error(t("phoneRequired"));
+    const parsed = parsePhoneInput(phone);
+    if (!parsed.ok) {
+      toast.error(tForm(PHONE_ERROR_MESSAGE_KEY[parsed.error]));
       return;
     }
-    if (!isValidE164(digits)) {
-      toast.error(t("phoneInvalid"));
-      return;
-    }
-    const canonicalPhone = `+${digits}`;
 
     setSubmitting(true);
     try {
-      // Dedup first — if this number already belongs to a contact in
-      // this account, reuse it instead of creating a duplicate. Looks
-      // up by the same canonical form that gets stored, not the raw
-      // formatted input.
-      const existing = await findExistingContact(supabase, accountId, canonicalPhone);
-      if (existing) {
-        await openConversationForContact(existing.id);
-        return;
+      const result = await createContact(supabase, {
+        accountId,
+        userId: user.id,
+        phone: parsed,
+        name,
+      });
+      if (result.status === "created") {
+        await openConversationForContact(result.id);
+      } else if (result.status === "duplicate" && result.duplicate?.ambiguous) {
+        setDupMatch(result.duplicate);
+        toast.error(tForm("toastAmbiguous"));
+      } else if (result.status === "duplicate" && result.duplicate) {
+        // O número (mesmo DDD) já tem contato: abre a conversa dele.
+        await openConversationForContact(result.duplicate.contact.id);
+      } else if (result.status === "check_failed") {
+        toast.error(tForm("toastCheckFailed"));
+      } else if (result.status === "write_failed" && result.reason !== "failed") {
+        toast.error(tForm(WRITE_ERROR_MESSAGE_KEY[result.reason]));
+      } else {
+        toast.error(t("createContactFailed"));
       }
-
-      const { data: created, error } = await supabase
-        .from("contacts")
-        .insert({
-          user_id: user.id,
-          account_id: accountId,
-          name: name.trim() || null,
-          phone: canonicalPhone,
-        })
-        .select("id")
-        .single();
-
-      if (error) {
-        // Race: another insert claimed this number between our check
-        // and this insert. Same recovery as ContactForm.
-        if (isUniqueViolation(error)) {
-          const raced = await findExistingContact(supabase, accountId, canonicalPhone);
-          if (raced) {
-            await openConversationForContact(raced.id);
-            return;
-          }
-        }
-        throw error;
-      }
-
-      await openConversationForContact(created.id);
     } catch (err) {
-      const message = err instanceof Error ? err.message : t("createContactFailed");
-      toast.error(message);
+      console.error("[inbox] new contact conversation failed:", err);
+      toast.error(t("openConversationFailed"));
     } finally {
       setSubmitting(false);
     }
-  }, [submitting, accountId, user, phone, name, supabase, openConversationForContact, t]);
+  };
+
+  const handleSubmitNew = () => void runExclusive(saveNew);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -355,7 +334,9 @@ export function NewConversationModal({
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  {t("phoneFormatHint")}
+                  {parsedPhone.ok
+                    ? tForm("phonePreview", { phone: parsedPhone.display })
+                    : t("phoneFormatHint")}
                 </p>
               )}
             </div>

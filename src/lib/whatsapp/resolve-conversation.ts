@@ -8,7 +8,7 @@
 // shared `sendMessageToConversation` core can run unchanged.
 //
 // It deliberately reuses the exact find-or-create logic the inbound
-// webhook uses (the `findExistingContact` dedupe helper, the
+// webhook uses (`findOrCreateContactByPhone`, the
 // one-conversation-per-(account, contact) convention, the
 // account_id-tenancy / user_id-audit split) so a contact created via
 // the API is indistinguishable from one created by an inbound message.
@@ -20,7 +20,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import { findOrCreateContactByPhone, isUniqueViolation } from '@/lib/contacts/dedupe';
 import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
 import { resolveAuditUserId, ContactError } from '@/lib/api/v1/contacts';
@@ -90,55 +90,22 @@ export async function resolveConversationByPhone(
   }
 
   // ---- contact -------------------------------------------------
-  let contactId: string;
-  let contactCreated = false;
-
-  const existing = await findExistingContact(db, accountId, sanitized);
-  if (existing) {
-    contactId = existing.id;
-    if (name && name !== existing.name) {
-      await db
-        .from('contacts')
-        .update({ name, updated_at: new Date().toISOString() })
-        .eq('id', existing.id);
-    }
-  } else {
-    const { data: created, error: createErr } = await db
+  const result = await findOrCreateContactByPhone(
+    db,
+    { accountId, userId: ownerUserId, phone, name: name || sanitized },
+    { mayOmitCountryCode: true }
+  );
+  if (result.status === 'failed') {
+    console.error('[resolve-conversation] contact error:', result.error);
+    throw new SendMessageError('db_error', 'Failed to create contact', 500);
+  }
+  const contactId = result.contact.id;
+  const contactCreated = result.status === 'created';
+  if (!contactCreated && name && name !== result.contact.name) {
+    await db
       .from('contacts')
-      .insert({
-        account_id: accountId,
-        user_id: ownerUserId,
-        phone: sanitized,
-        name: name || sanitized,
-      })
-      .select('id')
-      .single();
-
-    if (createErr || !created) {
-      // Lost a race against a concurrent inbound/API create — the
-      // unique index (migration 022) rejected the duplicate. Re-resolve.
-      if (isUniqueViolation(createErr)) {
-        const raced = await findExistingContact(db, accountId, sanitized);
-        if (raced) {
-          contactId = raced.id;
-        } else {
-          throw new SendMessageError(
-            'db_error',
-            'Failed to create contact',
-            500
-          );
-        }
-      } else {
-        console.error(
-          '[resolve-conversation] contact create error:',
-          createErr
-        );
-        throw new SendMessageError('db_error', 'Failed to create contact', 500);
-      }
-    } else {
-      contactId = created.id;
-      contactCreated = true;
-    }
+      .update({ name, updated_at: new Date().toISOString() })
+      .eq('id', contactId);
   }
 
   // ---- conversation -------------------------------------------

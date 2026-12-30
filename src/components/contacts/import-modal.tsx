@@ -6,7 +6,7 @@ import { useAuth } from '@/hooks/use-auth';
 import {
   dedupeByPhone,
   isUniqueViolation,
-  normalizeKey,
+  lookupContactsByPhones,
 } from '@/lib/contacts/dedupe';
 import {
   parseContactCsv,
@@ -226,27 +226,16 @@ export function ImportModal({
       const { unique, duplicates: inFileDupes } = dedupeByPhone(parsedRows);
       skipped += inFileDupes;
 
-      // 2) Skip numbers already in this account. One read of the
-      //    generated `phone_normalized` column (migration 022) → Set.
-      const { data: existingRows } = await supabase
-        .from('contacts')
-        .select('phone_normalized')
-        .eq('account_id', accountId);
-      const existing = new Set(
-        (existingRows ?? [])
-          .map(
-            (r) => (r as { phone_normalized: string | null }).phone_normalized
-          )
-          .filter((p): p is string => !!p)
+      // 2) Skip numbers already in this account, in any spelling. Se a
+      //    consulta falhar, nada é importado (cai no catch abaixo).
+      const matches = await lookupContactsByPhones(
+        supabase,
+        accountId,
+        unique.map((row) => row.phone),
+        { mayOmitCountryCode: true }
       );
-
-      const toInsert = unique.filter((row) => {
-        if (existing.has(normalizeKey(row.phone))) {
-          skipped++;
-          return false;
-        }
-        return true;
-      });
+      const toInsert = unique.filter((_, i) => matches[i].status === 'none');
+      skipped += unique.length - toInsert.length;
 
       // 3) Resolve tag names → ids (admin+ may auto-create missing tags).
       //    Skip the round-trip when the import carries no tag names.

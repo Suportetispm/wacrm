@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   exchangeCodeForSession: vi.fn(),
@@ -12,12 +12,21 @@ vi.mock('@/lib/supabase/server', () => ({
 
 import { GET } from './route'
 
-function req(query: string) {
-  return new Request(`https://app.example${query}`)
+// Endereço que o Next recebe na Hostinger, atrás do proxy — nunca pode
+// aparecer em um redirect.
+const INTERNAL_ORIGIN = 'https://0.0.0.0:3000'
+
+function req(query: string, headers?: Record<string, string>) {
+  return new Request(`${INTERNAL_ORIGIN}${query}`, { headers })
 }
 
 beforeEach(() => {
   mocks.exchangeCodeForSession.mockReset()
+  vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://app.example')
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
 })
 
 describe('GET /auth/callback', () => {
@@ -70,6 +79,48 @@ describe('GET /auth/callback', () => {
 
     expect(res.headers.get('location')).toBe('https://app.example/login')
   })
+
+  it('expired link (Supabase returns error params and no code): asks for a new link', async () => {
+    const res = await GET(
+      req('/auth/callback?next=/reset-password&error=access_denied&error_code=otp_expired'),
+    )
+
+    expect(mocks.exchangeCodeForSession).not.toHaveBeenCalled()
+    expect(res.headers.get('location')).toBe('https://app.example/forgot-password?error=invalid_link')
+  })
+
+  it.each([undefined, '', 'nao-e-url', 'https://0.0.0.0:3000', 'http://app.example'])(
+    'site URL %j: stays relative, so the browser keeps its own public address',
+    async (siteUrl) => {
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', siteUrl)
+      mocks.exchangeCodeForSession.mockResolvedValue({ error: null })
+
+      const ok = await GET(req('/auth/callback?code=abc123&next=/reset-password'))
+      expect(ok.status).toBe(307)
+      expect(ok.headers.get('location')).toBe('/reset-password')
+      expect(ok.cookies.get('sb-recovery-pending')?.value).toBe('1')
+
+      const bad = await GET(req('/auth/callback'))
+      expect(bad.headers.get('location')).toBe('/forgot-password?error=invalid_link')
+    },
+  )
+
+  it.each(['https://app.example', undefined])(
+    'forged Host / X-Forwarded-Host never reach the redirect (site URL %j)',
+    async (siteUrl) => {
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', siteUrl)
+      mocks.exchangeCodeForSession.mockResolvedValue({ error: null })
+      const res = await GET(
+        req('/auth/callback?code=abc123&next=/reset-password', {
+          host: 'evil.example',
+          'x-forwarded-host': 'evil.example',
+          'x-forwarded-proto': 'http',
+        }),
+      )
+
+      expect(res.headers.get('location')).toBe(`${siteUrl ?? ''}/reset-password`)
+    },
+  )
 
   it('no next param at all defaults to /login', async () => {
     mocks.exchangeCodeForSession.mockResolvedValue({ error: null })

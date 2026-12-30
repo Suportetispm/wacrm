@@ -6,15 +6,15 @@ import { SendMessageError } from './send-message';
 
 // ------------------------------------------------------------
 // Chainable Supabase stub, scripted per table. Terminal methods
-// (like/maybeSingle/single) resolve to configured data; the builder
+// (in/maybeSingle/single) resolve to configured data; the builder
 // itself is thenable so an awaited `update().eq()` resolves cleanly.
 // ------------------------------------------------------------
 type ContactRow = { id: string; phone: string; name?: string | null };
 
 interface Script {
   config?: { user_id: string } | null; // whatsapp_config.maybeSingle
-  contactCandidates?: ContactRow[]; // contacts .like (same every call)
-  /** Per-call `.like` results — overrides contactCandidates. Lets a
+  contactCandidates?: ContactRow[]; // contacts .in (same every call)
+  /** Per-call `.in` results — overrides contactCandidates. Lets a
    *  test simulate "miss, then hit" for the unique-race path. */
   contactCandidatesByCall?: ContactRow[][];
   insertedContactId?: string; // contacts insert -> single
@@ -32,7 +32,7 @@ interface Script {
 function makeDb(script: Script): SupabaseClient {
   let table = '';
   let mode: 'select' | 'insert' | 'update' = 'select';
-  let likeCalls = 0;
+  let lookupCalls = 0;
   let convLookupCalls = 0;
 
   const builder: Record<string, unknown> = {
@@ -63,11 +63,11 @@ function makeDb(script: Script): SupabaseClient {
       }
       return builder;
     },
-    like: () => {
+    in: () => {
       const data = script.contactCandidatesByCall
-        ? (script.contactCandidatesByCall[likeCalls] ?? [])
+        ? (script.contactCandidatesByCall[lookupCalls] ?? [])
         : (script.contactCandidates ?? []);
-      likeCalls++;
+      lookupCalls++;
       return Promise.resolve({ data, error: null });
     },
     maybeSingle: () => {

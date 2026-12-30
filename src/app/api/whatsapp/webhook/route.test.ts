@@ -75,7 +75,7 @@ vi.mock('@supabase/supabase-js', () => ({
           }),
         }
       }
-      // contacts: only findExistingContact's `.select('*').eq(...).like(...)`
+      // contacts: only the phone lookup's `.select('*').eq(...).in(...)`
       // shape is special-cased (migration-063 describe block below needs an
       // existing contact so the pipeline reaches the reopen RPC) — the
       // insert/update paths still fall through to the generic chain.
@@ -83,7 +83,7 @@ vi.mock('@supabase/supabase-js', () => ({
         return {
           select: () => ({
             eq: () => ({
-              like: () => Promise.resolve({ data: state.contactsRows, error: null }),
+              in: () => Promise.resolve({ data: state.contactsRows, error: null }),
             }),
           }),
           update: () => ({ eq: () => Promise.resolve({ data: null, error: null }) }),
